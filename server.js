@@ -300,6 +300,123 @@ app.post("/api/form-data", upload.single("file"), (req, res) => {
   });
 });
 
+
+
+// ---- Basic Auth config ----
+const BASIC_USER = process.env.BASIC_USER || "demo";
+const BASIC_PASS = process.env.BASIC_PASS || "secret123";
+
+// Parse Basic header: Authorization: Basic base64(user:pass)
+function parseBasicAuth(req) {
+  const auth = req.get("authorization") || "";
+  if (!auth.startsWith("Basic ")) return { ok: false, reason: "Missing Basic scheme" };
+
+  const b64 = auth.slice(6).trim();
+  let decoded = "";
+  try {
+    decoded = Buffer.from(b64, "base64").toString("utf8"); // "user:pass"
+  } catch (e) {
+    return { ok: false, reason: "Invalid base64" };
+  }
+
+  const idx = decoded.indexOf(":");
+  if (idx === -1) return { ok: false, reason: "Invalid format (expected user:pass)" };
+
+  const username = decoded.slice(0, idx);
+  const password = decoded.slice(idx + 1);
+
+  return { ok: true, b64, decoded, username, password };
+}
+
+// Middleware: require valid Basic Auth
+function requireBasicAuth(req, res, next) {
+  const parsed = parseBasicAuth(req);
+  if (!parsed.ok) {
+    return res.status(401).json({
+      ok: false,
+      error: "Unauthorized",
+      authType: "Basic",
+      hint: `Send Authorization: Basic base64(${BASIC_USER}:${BASIC_PASS})`,
+      reason: parsed.reason
+    });
+  }
+
+  if (parsed.username !== BASIC_USER || parsed.password !== BASIC_PASS) {
+    return res.status(401).json({
+      ok: false,
+      error: "Unauthorized",
+      authType: "Basic",
+      hint: `Valid creds: ${BASIC_USER}:${BASIC_PASS}`
+    });
+  }
+
+  // attach decoded info for debugging
+  req.basicAuth = parsed;
+  next();
+}
+
+// ---- Endpoints for Basic Auth testing ----
+
+// 1) Protected endpoint (validates basic auth)
+app.get("/api/auth/basic", requireBasicAuth, (req, res) => {
+  res.json({
+    ok: true,
+    message: "Basic Auth valid",
+    user: req.basicAuth.username
+  });
+});
+
+// 2) Echo/decode endpoint (helps you verify Base64 parsing)
+// NOTE: This does NOT validate username/password; it just decodes what you send.
+app.get("/api/auth/basic/echo", (req, res) => {
+  const parsed = parseBasicAuth(req);
+  if (!parsed.ok) {
+    return res.status(400).json({
+      ok: false,
+      error: "Bad Request",
+      expected: "Authorization: Basic <base64(user:pass)>",
+      reason: parsed.reason
+    });
+  }
+
+  res.json({
+    ok: true,
+    scheme: "Basic",
+    base64: parsed.b64,
+    decoded: parsed.decoded,
+    username: parsed.username,
+    password: parsed.password
+  });
+});
+
+// 3) Basic login -> returns a Bearer token (useful to test auth chaining)
+app.post("/api/auth/basic/login", requireBasicAuth, (req, res) => {
+  // Return your existing VALID_BEARER to keep things simple
+  res.json({
+    ok: true,
+    message: "Logged in with Basic Auth. Use this as Bearer token next.",
+    tokenType: "Bearer",
+    accessToken: VALID_BEARER
+  });
+});
+
+// 4) Alternative "Basic Base64" header (non-standard) to test your UI flexibility
+// Send: X-Basic-Base64: base64(user:pass)
+app.get("/api/auth/basic-base64-header", (req, res) => {
+  const b64 = (req.get("x-basic-base64") || "").trim();
+  if (!b64) {
+    return res.status(400).json({
+      ok: false,
+      error: "Bad Request",
+      expected: "X-Basic-Base64: <base64(user:pass)>"
+    });
+  }
+
+  const decoded = Buffer.from(b64, "base64").toString("utf8");
+  res.json({ ok: true, base64: b64, decoded });
+});
+
+
 // ---- error handler ----
 app.use((err, req, res, next) => {
   console.error(err);
